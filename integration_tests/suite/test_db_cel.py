@@ -1,4 +1,4 @@
-# Copyright 2013-2025 The Wazo Authors  (see the AUTHORS file)
+# Copyright 2013-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 from datetime import timedelta as td
@@ -296,3 +296,55 @@ class TestCEL(DBIntegrationTest):
         older = NOW - td(hours=1)
         result = self.dao.cel.find_last_unprocessed(older=older)
         assert_that(result, empty())
+
+    @cel(linkedid='1', channame='Local/s@wazo-play-beep-00000006;1')
+    @cel(linkedid='1', channame='Local/s@wazo-play-beep-00000006;2')
+    def test_find_last_unprocessed_ignore_recording_beeps(self, *_):
+        older = NOW - td(hours=1)
+        result = self.dao.cel.find_last_unprocessed(older=older)
+        assert_that(result, empty())
+
+    @cel(linkedid='1', channame='Local/s@wazo-play-beep-00000006;1')
+    @cel(linkedid='1', channame='Local/s@wazo-play-beep-00000006;2')
+    def test_find_unprocessed_ignore_recording_beeps(self, *_):
+        result = self.dao.cel.find_unprocessed(start_date=(NOW - td(days=1)).date())
+        assert_that(result, empty())
+
+    @cel(linkedid='1', uniqueid='1', channame='PJSIP/abc-00000001')
+    @cel(linkedid='1', uniqueid='2', channame='Local/s@wazo-play-beep-00000006;1')
+    def test_find_last_unprocessed_keep_recording_beeps_of_a_call(self, cel1, cel2):
+        older = NOW - td(hours=1)
+        result = self.dao.cel.find_last_unprocessed(older=older)
+        assert_that(
+            result,
+            contains_inanyorder(
+                has_property('id', cel1['id']),
+                has_property('id', cel2['id']),
+            ),
+        )
+
+    @cel(linkedid='666', channame='Local/s@wazo-play-beep-00000006;1')
+    @cel(linkedid='666', channame='Local/s@wazo-play-beep-00000006;2')
+    def test_find_from_linked_id_ignore_recording_beeps(self, *_):
+        result = self.dao.cel.find_from_linked_id('666')
+        assert_that(result, empty())
+
+    @cel(
+        linkedid='666',
+        channame='Local/ycetqvtr@wazo_wait_for_registration-00000005;1',
+    )
+    def test_find_from_linked_id_keep_other_local_channels(self, cel):
+        result = self.dao.cel.find_from_linked_id('666')
+        assert_that(result, contains_exactly(has_property('id', cel['id'])))
+
+    @cel(linkedid='666', uniqueid='1', channame='PJSIP/abc-00000001')
+    @cel(linkedid='666', uniqueid='2', channame='Local/s@wazo-play-beep-00000006;1')
+    def test_find_from_linked_id_keep_recording_beeps_of_a_call(self, cel1, cel2):
+        result = self.dao.cel.find_from_linked_id('666')
+        assert_that(
+            result,
+            contains_inanyorder(
+                has_property('id', cel1['id']),
+                has_property('id', cel2['id']),
+            ),
+        )
