@@ -1253,3 +1253,13 @@ class TestRecordingEndsWithItsChannel(TestCase):
 
         assert_that(recording_end, equal_to(_at(9)))
         assert_that(recording.end_time, equal_to(_at(9)))
+
+    def test_caller_recording_without_its_channel_end_keeps_the_first(self):
+        interpretor = CallerCELInterpretor()
+        recording = Recording(start_time=_at(0), channel_uniqueid='1.180')
+        self.call.recordings = [recording]
+
+        interpretor.interpret_chan_end(_chan_end('1.184', 7), self.call)
+        interpretor.interpret_chan_end(_chan_end('1.185', 18), self.call)
+
+        assert_that(recording.end_time, equal_to(_at(7)))
