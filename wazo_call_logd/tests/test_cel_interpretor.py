@@ -1147,3 +1147,109 @@ class TestLocalOriginateCELInterpretor(TestCase):
             call.raw_participants['PJSIP/source-00000001'],
             has_entries(role='source', stamped_user_uuid='some-user-uuid'),
         )
+
+
+def _at(second):
+    return datetime(2026, 11, 18, 10, 46, second, tzinfo=timezone.utc)
+
+
+def _mixmonitor_start(uniqueid, mixmonitor_id, second=0):
+    return Mock(
+        uniqueid=uniqueid,
+        eventtime=_at(second),
+        extra=(
+            f'{{"filename": "/tmp/{mixmonitor_id}.wav",'
+            f' "mixmonitor_id": "{mixmonitor_id}"}}'
+        ),
+    )
+
+
+def _chan_end(uniqueid, second):
+    return Mock(uniqueid=uniqueid, eventtime=_at(second))
+
+
+class TestRecordingEndsWithItsChannel(TestCase):
+    def setUp(self):
+        self.call = RawCallLog()
+        self.call.extension_filter = Mock()
+
+    def test_callee_recording_ends_at_its_own_channel_end(self):
+        interpretor = CalleeCELInterpretor()
+        interpretor.interpret_mixmonitor_start(
+            _mixmonitor_start('1.181', '0x1'), self.call
+        )
+        interpretor.interpret_mixmonitor_start(
+            _mixmonitor_start('1.184', '0x2'), self.call
+        )
+
+        interpretor.interpret_chan_end(_chan_end('1.184', 7), self.call)
+        interpretor.interpret_chan_end(_chan_end('1.181', 8), self.call)
+        interpretor.interpret_chan_end(_chan_end('1.185', 18), self.call)
+
+        first, second = self.call.recordings
+        assert_that(first.end_time, equal_to(_at(8)))
+        assert_that(second.end_time, equal_to(_at(7)))
+
+    def test_callee_recording_without_its_channel_end_takes_the_latest(self):
+        interpretor = CalleeCELInterpretor()
+        interpretor.interpret_mixmonitor_start(
+            _mixmonitor_start('1.181', '0x1'), self.call
+        )
+
+        interpretor.interpret_chan_end(_chan_end('1.184', 7), self.call)
+        interpretor.interpret_chan_end(_chan_end('1.185', 18), self.call)
+
+        assert_that(self.call.recordings[0].end_time, equal_to(_at(18)))
+
+    def test_callee_mixmonitor_stop_wins_over_its_own_channel_end(self):
+        interpretor = CalleeCELInterpretor()
+        interpretor.interpret_mixmonitor_start(
+            _mixmonitor_start('1.181', '0x1'), self.call
+        )
+        interpretor.interpret_mixmonitor_stop(
+            Mock(extra='{"mixmonitor_id": "0x1"}', eventtime=_at(5)), self.call
+        )
+
+        interpretor.interpret_chan_end(_chan_end('1.181', 8), self.call)
+
+        assert_that(self.call.recordings[0].end_time, equal_to(_at(5)))
+
+    def test_callee_mixmonitor_start_keeps_the_recorded_channel(self):
+        interpretor = CalleeCELInterpretor()
+
+        interpretor.interpret_mixmonitor_start(
+            _mixmonitor_start('1.181', '0x1'), self.call
+        )
+
+        assert_that(self.call.recordings[0].channel_uniqueid, equal_to('1.181'))
+
+    def test_caller_mixmonitor_start_keeps_the_recorded_channel(self):
+        interpretor = CallerCELInterpretor()
+
+        interpretor.interpret_mixmonitor_start(
+            _mixmonitor_start('1.180', '0x1'), self.call
+        )
+
+        assert_that(self.call.recordings[0].channel_uniqueid, equal_to('1.180'))
+
+    def test_caller_recording_ends_at_its_own_channel_end(self):
+        interpretor = CallerCELInterpretor()
+        recording = Recording(start_time=_at(0), channel_uniqueid='1.180')
+        recording.end_time = _at(3)
+        self.call.recordings = [recording]
+
+        interpretor.interpret_chan_end(_chan_end('1.180', 9), self.call)
+
+        assert_that(recording.end_time, equal_to(_at(9)))
+
+    def test_caller_recording_ended_by_its_channel_is_not_moved(self):
+        interpretor = CallerCELInterpretor()
+        recording = Recording(start_time=_at(0), channel_uniqueid='1.180')
+        self.call.recordings = [recording]
+
+        interpretor.interpret_chan_end(_chan_end('1.180', 9), self.call)
+        recording_end = recording.end_time
+        interpretor.interpret_chan_end(_chan_end('1.999', 12), self.call)
+
+        assert_that(recording_end, equal_to(_at(9)))
+        assert_that(recording.end_time, equal_to(_at(9)))

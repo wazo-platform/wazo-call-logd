@@ -86,6 +86,22 @@ def extract_cel_extra(extra: str | None) -> dict | None:
     return extra
 
 
+def end_recordings_at_chan_end(recordings, cel, keep_latest):
+    # A recording's audio stops when its own channel hangs up; another channel's
+    # CHAN_END is only a fallback (the first, or the latest with keep_latest)
+    event_time = parse_eventtime(cel.eventtime)
+    for recording in recordings:
+        if recording.end_time_is_final or recording.ended_by_channel:
+            continue
+        if recording.channel_uniqueid == cel.uniqueid:
+            recording.end_time = event_time
+            recording.ended_by_channel = True
+        elif not recording.end_time or (
+            keep_latest and recording.end_time < event_time
+        ):
+            recording.end_time = event_time
+
+
 def is_valid_mixmonitor_start_extra(extra):
     if not extra:
         return False
@@ -399,9 +415,7 @@ class CallerCELInterpretor(AbstractCELInterpretor):
 
     def interpret_chan_end(self, cel, call):
         call.date_end = parse_eventtime(cel.eventtime)
-        for recording in call.recordings:
-            if not recording.end_time:
-                recording.end_time = parse_eventtime(cel.eventtime)
+        end_recordings_at_chan_end(call.recordings, cel, keep_latest=False)
 
         # Remove unwanted extensions
         call.extension_filter.filter_call(call)
@@ -486,6 +500,7 @@ class CallerCELInterpretor(AbstractCELInterpretor):
             start_time=parse_eventtime(cel.eventtime),
             path=extra['filename'],
             mixmonitor_id=extra['mixmonitor_id'],
+            channel_uniqueid=cel.uniqueid,
         )
         if matches := RECORDING_PATH_REGEX.match(extra['filename']):
             recording_uuid_str = matches.group(2)
@@ -910,11 +925,7 @@ class CalleeCELInterpretor(AbstractCELInterpretor):
             return True
 
     def interpret_chan_end(self, cel, call):
-        event_time = parse_eventtime(cel.eventtime)
-        for recording in call.recordings:
-            is_later = not recording.end_time or recording.end_time < event_time
-            if not recording.end_time_is_final and is_later:
-                recording.end_time = event_time
+        end_recordings_at_chan_end(call.recordings, cel, keep_latest=True)
         return call
 
     def interpret_bridge_enter(self, cel: CEL, call: RawCallLog):
@@ -1002,6 +1013,7 @@ class CalleeCELInterpretor(AbstractCELInterpretor):
             start_time=parse_eventtime(cel.eventtime),
             path=extra['filename'],
             mixmonitor_id=extra['mixmonitor_id'],
+            channel_uniqueid=cel.uniqueid,
         )
         if matches := RECORDING_PATH_REGEX.match(extra['filename']):
             recording_uuid_str = matches.group(2)

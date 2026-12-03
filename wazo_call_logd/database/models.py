@@ -370,11 +370,14 @@ class Recording(Base):
             uuid=self.uuid,
         )
 
-    def __init__(self, mixmonitor_id=None, *args, **kwargs):
+    def __init__(self, mixmonitor_id=None, *args, channel_uniqueid=None, **kwargs):
         # NOTE(fblackburn): Used to track recording on generation
         self.mixmonitor_id = mixmonitor_id
         # NOTE: Marks end_time as set by mixmonitor_stop (not a fallback from chan_end)
         self.end_time_is_final = False
+        # NOTE: The recorded channel; its CHAN_END is when the audio stops
+        self.channel_uniqueid = channel_uniqueid
+        self.ended_by_channel = False
         super().__init__(*args, **kwargs)
 
     @property
