@@ -5,6 +5,9 @@
 * New endpoint `GET /1.0/metrics`: Prometheus metrics, without authentication.
   It is served by the `metrics` plugin, disabled by default; enable it with
   `enabled_plugins: {metrics: true}`.
+* In CDRs (`GET /cdr`, `GET /cdr/{cdr_id}`, `GET /users/me/cdr`), a recording's `end_time` is
+  now the time its recorded channel hung up, no longer the end of the call, when that channel
+  left the call earlier, for instance on an attended transfer.
 
 ## 26.11
 
