@@ -87,11 +87,18 @@ def extract_cel_extra(extra: str | None) -> dict | None:
 
 
 def end_recordings_at_chan_end(recordings, cel, keep_latest):
+    # A recording's audio stops when its own channel hangs up; another channel's
+    # CHAN_END is only a fallback (the first, or the latest with keep_latest)
     event_time = parse_eventtime(cel.eventtime)
     for recording in recordings:
-        if recording.end_time_is_final:
+        if recording.end_time_is_final or recording.ended_by_channel:
             continue
-        if not recording.end_time or (keep_latest and recording.end_time < event_time):
+        if recording.channel_uniqueid == cel.uniqueid:
+            recording.end_time = event_time
+            recording.ended_by_channel = True
+        elif not recording.end_time or (
+            keep_latest and recording.end_time < event_time
+        ):
             recording.end_time = event_time
 
 
@@ -493,6 +500,7 @@ class CallerCELInterpretor(AbstractCELInterpretor):
             start_time=parse_eventtime(cel.eventtime),
             path=extra['filename'],
             mixmonitor_id=extra['mixmonitor_id'],
+            channel_uniqueid=cel.uniqueid,
         )
         if matches := RECORDING_PATH_REGEX.match(extra['filename']):
             recording_uuid_str = matches.group(2)
@@ -1005,6 +1013,7 @@ class CalleeCELInterpretor(AbstractCELInterpretor):
             start_time=parse_eventtime(cel.eventtime),
             path=extra['filename'],
             mixmonitor_id=extra['mixmonitor_id'],
+            channel_uniqueid=cel.uniqueid,
         )
         if matches := RECORDING_PATH_REGEX.match(extra['filename']):
             recording_uuid_str = matches.group(2)
