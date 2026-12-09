@@ -87,15 +87,14 @@ def extract_cel_extra(extra: str | None) -> dict | None:
 
 
 def end_recordings_at_chan_end(recordings, cel, keep_latest):
-    # A recording's audio stops when its own channel hangs up; another channel's
-    # CHAN_END is only a fallback (the first, or the latest with keep_latest)
+    # a recording ends with its own channel; other CHAN_ENDs are a fallback
     event_time = parse_eventtime(cel.eventtime)
     for recording in recordings:
-        if recording.end_time_is_final or recording.ended_by_channel:
+        if recording.end_time_is_final:
             continue
         if recording.channel_uniqueid == cel.uniqueid:
             recording.end_time = event_time
-            recording.ended_by_channel = True
+            recording.end_time_is_final = True
         elif not recording.end_time or (
             keep_latest and recording.end_time < event_time
         ):
