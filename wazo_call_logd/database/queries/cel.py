@@ -1,6 +1,10 @@
 # Copyright 2013-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+from __future__ import annotations
+
+from datetime import date, timedelta
+
 from xivo_dao.alchemy.cel import CEL
 
 from .base import BaseDAO
@@ -68,6 +72,20 @@ class CELDAO(BaseDAO):
                 subquery = subquery.limit(limit)
             elif older:
                 subquery = subquery.filter(CEL.eventtime >= older)
+
+            cels = list(self._correlated_cels_by_uniqueid(session, subquery))
+            return eject(session, cels)
+
+    def find_unprocessed(
+        self, start_date: date, end_date: date | None = None
+    ) -> list[CEL]:
+        with self.new_session() as session:
+            subquery = self._unprocessed_uniqueids(session).filter(
+                CEL.eventtime >= start_date
+            )
+
+            if end_date:
+                subquery = subquery.filter(CEL.eventtime < end_date + timedelta(days=1))
 
             cels = list(self._correlated_cels_by_uniqueid(session, subquery))
             return eject(session, cels)

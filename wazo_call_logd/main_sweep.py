@@ -1,9 +1,10 @@
-# Copyright 2012-2024 The Wazo Authors  (see the AUTHORS file)
+# Copyright 2012-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import argparse
 import logging
 import sys
+from datetime import date
 
 from wazo_auth_client import Client as AuthClient
 from wazo_confd_client import Client as ConfdClient
@@ -101,6 +102,10 @@ def _generate_call_logs(cli_options: argparse.Namespace):
         else:
             if options.get('days'):
                 manager.generate_from_days(days=options['days'])
+            elif options.get('start_date'):
+                manager.generate_from_dates(
+                    options['start_date'], options.get('end_date')
+                )
             else:
                 manager.generate_from_count(cel_count=options['cel_count'])
 
@@ -126,6 +131,19 @@ def parse_args(parser: argparse.ArgumentParser):
         help='Minimum number of CEL entries to process',
     )
     group.add_argument('-d', '--days', type=int, help='Number of days to process')
+    group.add_argument(
+        '-s',
+        '--start-date',
+        type=date.fromisoformat,
+        help='Process CEL entries from this date (YYYY-MM-DD)',
+    )
+    parser.add_argument(
+        '-e',
+        '--end-date',
+        type=date.fromisoformat,
+        help='Process CEL entries up to this date, included (YYYY-MM-DD). '
+        'Requires --start-date',
+    )
     parser.add_argument(
         '-D',
         '--debug',
@@ -134,7 +152,10 @@ def parse_args(parser: argparse.ArgumentParser):
         default=False,
         help='Enable debug logging',
     )
-    return parser.parse_args()
+    options = parser.parse_args()
+    if options.end_date and not options.start_date:
+        parser.error('argument -e/--end-date: requires -s/--start-date')
+    return options
 
 
 def load_key_file(config):
