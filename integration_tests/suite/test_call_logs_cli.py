@@ -315,6 +315,7 @@ LINKEDID_END | 2013-01-01 08:00:11 | Bob Marley    |    1002 | s     | user    |
             ['--start-date', '2013-01-02', '--days', '1'],
             ['--start-date', '2013-01-02', '--cel-count', '12'],
             ['--end-date', '2013-01-02'],
+            ['--start-date', '2013-01-02', '--end-date', '2013-01-01'],
             ['--start-date', 'not-a-date'],
         ]
         for options in invalid_options:

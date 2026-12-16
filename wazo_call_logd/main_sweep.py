@@ -156,6 +156,8 @@ def parse_args(parser: argparse.ArgumentParser):
     options = parser.parse_args()
     if options.end_date and not options.start_date:
         parser.error('argument -e/--end-date: requires -s/--start-date')
+    if options.end_date and options.end_date < options.start_date:
+        parser.error('argument -e/--end-date: must not be before -s/--start-date')
     return options
 
 
