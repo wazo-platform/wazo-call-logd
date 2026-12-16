@@ -135,14 +135,15 @@ def parse_args(parser: argparse.ArgumentParser):
         '-s',
         '--start-date',
         type=date.fromisoformat,
-        help='Process CEL entries from this date (YYYY-MM-DD)',
+        help='Process CEL entries from this date (YYYY-MM-DD), '
+        'in the database timezone',
     )
     parser.add_argument(
         '-e',
         '--end-date',
         type=date.fromisoformat,
-        help='Process CEL entries up to this date, included (YYYY-MM-DD). '
-        'Requires --start-date',
+        help='Process CEL entries up to this date, included (YYYY-MM-DD), '
+        'in the database timezone. Requires --start-date',
     )
     parser.add_argument(
         '-D',
