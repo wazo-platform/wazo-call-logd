@@ -154,6 +154,8 @@ def parse_args(parser: argparse.ArgumentParser):
         help='Enable debug logging',
     )
     options = parser.parse_args()
+    if options.action == 'delete' and options.start_date:
+        parser.error('argument -s/--start-date: not allowed with argument delete')
     if options.end_date and not options.start_date:
         parser.error('argument -e/--end-date: requires -s/--start-date')
     if options.end_date and options.end_date < options.start_date:
