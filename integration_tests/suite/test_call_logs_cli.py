@@ -1,4 +1,4 @@
-# Copyright 2020-2024 The Wazo Authors  (see the AUTHORS file)
+# Copyright 2020-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 from datetime import datetime as dt
@@ -20,6 +20,40 @@ from .helpers.base import RawCelIntegrationTest, cdr, raw_cels
 from .helpers.constants import NOW
 from .helpers.database import call_log, cel, recording
 from .helpers.wait_strategy import CallLogdEverythingUpWaitStrategy
+
+
+def _complete_call_cels(day: str, call_id: int) -> str:
+    rows = [
+        ('CHAN_START', '00', '1002', '1001', 'default', 'SIP/z77kvm-00000028', 1),
+        ('APP_START', '01', '1002', 's', 'user', 'SIP/z77kvm-00000028', 1),
+        ('CHAN_START', '02', '1001', 's', 'default', 'SIP/hg63xv-00000013', 2),
+        ('ANSWER', '03', '1001', 's', 'default', 'SIP/hg63xv-00000013', 2),
+        ('ANSWER', '04', '1002', 's', 'user', 'SIP/z77kvm-00000028', 1),
+        ('BRIDGE_START', '05', '1002', 's', 'user', 'SIP/z77kvm-00000028', 1),
+        ('BRIDGE_END', '06', '1002', 's', 'user', 'SIP/z77kvm-00000028', 1),
+        ('HANGUP', '07', '1001', '', 'user', 'SIP/hg63xv-00000013', 2),
+        ('CHAN_END', '08', '1001', '', 'user', 'SIP/hg63xv-00000013', 2),
+        ('HANGUP', '09', '1002', 's', 'user', 'SIP/z77kvm-00000028', 1),
+        ('CHAN_END', '10', '1002', 's', 'user', 'SIP/z77kvm-00000028', 1),
+        ('LINKEDID_END', '11', '1002', 's', 'user', 'SIP/z77kvm-00000028', 1),
+    ]
+    linkedid = f'137599478{call_id}.1'
+    return '\n'.join(
+        f'{eventtype} | {day} 09:00:{second} | {cid_num} | {exten} | {context} '
+        f'| {channame} | 137599478{call_id}.{leg} | {linkedid}'
+        for eventtype, second, cid_num, exten, context, channame, leg in rows
+    )
+
+
+CALLS_ON_THREE_DAYS = '\n'.join(
+    [
+        'eventtype | eventtime | cid_num | exten | context | channame '
+        '| uniqueid | linkedid',
+        _complete_call_cels('2013-01-01', 1),
+        _complete_call_cels('2013-01-02', 2),
+        _complete_call_cels('2013-01-03', 3),
+    ]
+)
 
 
 class TestCallLogGeneration(RawCelIntegrationTest):
@@ -243,6 +277,53 @@ LINKEDID_END | 2013-01-01 08:00:11 | Bob Marley    |    1002 | s     | user    |
                         ),
                     ),
                 )
+
+    @raw_cels(CALLS_ON_THREE_DAYS)
+    def test_generate_from_date_range_includes_end_date(self):
+        with self.no_call_logs():
+            self.docker_exec(
+                [
+                    'wazo-call-logs',
+                    '-D',
+                    '--start-date',
+                    '2013-01-02',
+                    '--end-date',
+                    '2013-01-02',
+                ]
+            )
+
+            with self.database.queries() as queries:
+                call_logs = queries.find_all_call_log()
+                dates = [call_log.date for call_log in call_logs]
+                assert dates == [dt.fromisoformat('2013-01-02 09:00:00+00:00')]
+
+    @raw_cels(CALLS_ON_THREE_DAYS)
+    def test_generate_from_start_date_without_end_date(self):
+        with self.no_call_logs():
+            self.docker_exec(['wazo-call-logs', '-D', '--start-date', '2013-01-02'])
+
+            with self.database.queries() as queries:
+                call_logs = queries.find_all_call_log()
+                dates = {call_log.date for call_log in call_logs}
+                assert dates == {
+                    dt.fromisoformat('2013-01-02 09:00:00+00:00'),
+                    dt.fromisoformat('2013-01-03 09:00:00+00:00'),
+                }
+
+    def test_generate_rejects_invalid_date_options(self):
+        invalid_options = [
+            ['--start-date', '2013-01-02', '--days', '1'],
+            ['--start-date', '2013-01-02', '--cel-count', '12'],
+            ['--end-date', '2013-01-02'],
+            ['--start-date', '2013-01-02', '--end-date', '2013-01-01'],
+            ['--start-date', 'not-a-date'],
+            ['delete', '--start-date', '2013-01-02'],
+        ]
+        for options in invalid_options:
+            returncode = self.docker_exec(
+                ['wazo-call-logs', '-D', *options], return_attr='returncode'
+            )
+            assert returncode == 2, options
 
     def test_only_one_cli_can_be_executed(self):
         output = self.docker_exec(['sh', '-c', 'wazo-call-logs -D & wazo-call-logs -D'])

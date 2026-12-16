@@ -1,10 +1,10 @@
-# Copyright 2013-2024 The Wazo Authors  (see the AUTHORS file)
+# Copyright 2013-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from .database.queries import DAO
 
@@ -30,6 +30,16 @@ class CallLogsManager:
     def generate_from_days(self, days):
         older_cel = datetime.now() - timedelta(days=days)
         cels = self.dao.cel.find_last_unprocessed(older=older_cel)
+        self._generate_from_cels(cels)
+
+    def generate_from_dates(self, start_date: date, end_date: date | None) -> None:
+        cels = self.dao.cel.find_unprocessed(start_date=start_date, end_date=end_date)
+        logger.debug(
+            'Generating call logs from CEL between %s and %s (found %s)',
+            start_date,
+            end_date or 'now',
+            len(cels),
+        )
         self._generate_from_cels(cels)
 
     def generate_from_count(self, cel_count):
