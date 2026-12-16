@@ -7,6 +7,8 @@
   `enabled_plugins: {metrics: true}`.
 * A CDR recording's `end_time` is now when its recorded channel hung up, no
   longer the end of the call: they differ after an attended transfer.
+* `wazo-call-logs` accepts `--start-date` and `--end-date` (included) to generate
+  the missing call logs of a date range.
 
 ## 26.11
 
