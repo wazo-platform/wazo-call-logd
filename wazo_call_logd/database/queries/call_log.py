@@ -325,7 +325,16 @@ class CallLogDAO(BaseDAO):
             return
 
         with self.new_session() as session:
+            unlinked = self._find_unlinked_recordings(session, call_logs)
             for call_log in call_logs:
+                for recording in call_log.recordings:
+                    recording.tenant_uuid = call_log.tenant_uuid
+                # NOTE: a recording that outlived its call log is linked back as
+                # stored; its uuid comes from its file name
+                call_log.recordings = [
+                    unlinked.get(recording.uuid, recording)
+                    for recording in call_log.recordings
+                ]
                 session.add(call_log)
                 session.flush()
                 # NOTE(fblackburn): fetch relationship before expunge_all
@@ -333,6 +342,22 @@ class CallLogDAO(BaseDAO):
                 call_log.source_participants
                 call_log.destination_participants
             session.expunge_all()
+
+    def _find_unlinked_recordings(self, session, call_logs):
+        uuids = [
+            recording.uuid
+            for call_log in call_logs
+            for recording in call_log.recordings
+            if recording.uuid
+        ]
+        if not uuids:
+            return {}
+        query = (
+            session.query(Recording)
+            .filter(Recording.uuid.in_(uuids))
+            .filter(Recording.call_log_id.is_(None))
+        )
+        return {recording.uuid: recording for recording in query}
 
     def delete_from_list(self, call_log_ids):
         with self.new_session() as session:

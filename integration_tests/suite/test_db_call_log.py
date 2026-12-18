@@ -26,6 +26,7 @@ from .helpers.constants import (
     MASTER_TENANT,
     MINUTES,
     NOW,
+    OTHER_TENANT,
     USER_1_UUID,
     USER_2_UUID,
     USER_3_UUID,
@@ -219,7 +220,7 @@ class TestCallLog(DBIntegrationTest):
 
         call_log_1 = CallLog(
             date=NOW,
-            tenant_uuid=str(MASTER_TENANT),
+            tenant_uuid=str(OTHER_TENANT),
             participants=[
                 CallLogParticipant(role='source', user_uuid=str(USER_1_UUID))
             ],
@@ -239,7 +240,13 @@ class TestCallLog(DBIntegrationTest):
         assert_that(result, has_length(1))
 
         result = self.session.query(Recording).all()
-        assert_that(result, has_length(2))
+        assert_that(
+            result,
+            contains_exactly(
+                has_properties(tenant_uuid=OTHER_TENANT),
+                has_properties(tenant_uuid=OTHER_TENANT),
+            ),
+        )
 
         with transaction(self.session):
             self.session.query(CallLog).delete()
