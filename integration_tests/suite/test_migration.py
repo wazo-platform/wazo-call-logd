@@ -4,7 +4,7 @@
 from uuid import uuid4
 
 import sqlalchemy as sa
-from hamcrest import assert_that, contains_inanyorder, equal_to, has_entries
+from hamcrest import assert_that, equal_to, has_entries
 
 from .helpers.base import DB_URI, DBIntegrationTest
 from .helpers.constants import MASTER_TENANT, OTHER_TENANT
@@ -127,18 +127,24 @@ class TestRecordingTenantMigration(DBIntegrationTest):
         assert_that(self._nullable('tenant_uuid'), equal_to('YES'))
         assert_that(self._nullable('call_log_id'), equal_to('YES'))
         recording_of_previous_code = self._insert_recording(master_call_log_id)
+        self._execute(
+            'UPDATE call_logd_recording SET tenant_uuid = :tenant_uuid '
+            'WHERE uuid = :uuid',
+            tenant_uuid=str(OTHER_TENANT),
+            uuid=master_recording,
+        )
 
         self._alembic('upgrade', 'head')
 
-        tenants = self._tenants_by_recording()
-        assert_that(tenants[recording_of_previous_code], equal_to(str(MASTER_TENANT)))
         assert_that(
-            list(tenants),
-            contains_inanyorder(
-                master_recording,
-                other_recording,
-                unlinked_recording,
-                recording_of_previous_code,
+            self._tenants_by_recording(),
+            equal_to(
+                {
+                    master_recording: str(OTHER_TENANT),
+                    other_recording: str(OTHER_TENANT),
+                    unlinked_recording: str(OTHER_TENANT),
+                    recording_of_previous_code: str(MASTER_TENANT),
+                }
             ),
         )
         assert_that(self._nullable('tenant_uuid'), equal_to('NO'))
