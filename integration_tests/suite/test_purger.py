@@ -4,7 +4,14 @@
 from datetime import datetime as dt
 from datetime import timedelta as td
 
-from hamcrest import assert_that, equal_to, has_length, none, not_none
+from hamcrest import (
+    assert_that,
+    equal_to,
+    has_length,
+    has_properties,
+    none,
+    not_none,
+)
 
 from wazo_call_logd.database.models import CallLog, Export, Recording
 
@@ -14,6 +21,10 @@ from .helpers.database import call_log, export, recording, retention
 from .helpers.filesystem import FileSystemClient, file_
 
 DEFAULT_DAYS_TO_KEEP = 365
+
+
+def _days_ago(days):
+    return dt.utcnow() - td(days=days)
 
 
 class _BasePurger(DBIntegrationTest):
@@ -73,33 +84,47 @@ class TestCallLogPurger(_BasePurger):
     @file_('/tmp/3', service_name='purge-db')
     def test_purger(self, *_):
         self._assert_len_call_logs(3)
+        self._assert_len_linked_recordings(3)
 
         days_to_keep = 42
         self._purge(days_to_keep)
         self._assert_len_call_logs(3)
-        assert_that(self.filesystem.path_exists('/tmp/1'))
-        assert_that(self.filesystem.path_exists('/tmp/2'))
-        assert_that(self.filesystem.path_exists('/tmp/3'))
+        self._assert_len_linked_recordings(3)
 
         days_to_keep = 2
         self._purge(days_to_keep)
         self._assert_len_call_logs(1)
-        assert_that(self.filesystem.path_exists('/tmp/1'))
-        assert_that(not self.filesystem.path_exists('/tmp/2'))
-        assert_that(not self.filesystem.path_exists('/tmp/3'))
+        self._assert_len_linked_recordings(1)
+        self._assert_len_recordings(3)
 
         days_to_keep = 0
         self._purge(days_to_keep)
         self._assert_len_call_logs(0)
-        assert_that(not self.filesystem.path_exists('/tmp/1'))
-        assert_that(not self.filesystem.path_exists('/tmp/2'))
-        assert_that(not self.filesystem.path_exists('/tmp/3'))
+        self._assert_len_linked_recordings(0)
+        self._assert_len_recordings(3)
+        assert_that(self.filesystem.path_exists('/tmp/1'))
+        assert_that(self.filesystem.path_exists('/tmp/2'))
+        assert_that(self.filesystem.path_exists('/tmp/3'))
+
+    @call_log(**{'id': 1}, date=_days_ago(400))
+    @recording(call_log_id=1, path=None, start_time=_days_ago(400))
+    def test_purger_deletes_recording_without_file(self, *_):
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+
+        self._assert_len_call_logs(0)
+        self._assert_len_recordings(0)
 
     def _assert_len_call_logs(self, number):
         result = self.session.query(CallLog).all()
         assert_that(result, has_length(number))
+
+    def _assert_len_recordings(self, number):
         result = self.session.query(Recording).all()
         assert_that(result, has_length(number))
+
+    def _assert_len_linked_recordings(self, number):
+        query = self.session.query(Recording).filter(Recording.call_log_id.isnot(None))
+        assert_that(query.all(), has_length(number))
 
     @call_log(
         **{'id': 1}, date=dt.utcnow() - td(days=2), tenant_uuid=str(MASTER_TENANT)
@@ -288,9 +313,9 @@ class TestRecordingPurger(_BasePurger):
     @call_log(**{'id': 1}, date=dt.utcnow() - td(days=1))
     @call_log(**{'id': 2}, date=dt.utcnow() - td(days=2))
     @call_log(**{'id': 3}, date=dt.utcnow() - td(days=3))
-    @recording(call_log_id=1, path='/tmp/1')
-    @recording(call_log_id=2, path='/tmp/2')
-    @recording(call_log_id=3, path='/tmp/3')
+    @recording(call_log_id=1, path='/tmp/1', start_time=_days_ago(1))
+    @recording(call_log_id=2, path='/tmp/2', start_time=_days_ago(2))
+    @recording(call_log_id=3, path='/tmp/3', start_time=_days_ago(3))
     @file_('/tmp/1', service_name='purge-db')
     @file_('/tmp/2', service_name='purge-db')
     @file_('/tmp/3', service_name='purge-db')
@@ -325,9 +350,9 @@ class TestRecordingPurger(_BasePurger):
         **{'id': 2}, date=dt.utcnow() - td(days=4), tenant_uuid=str(MASTER_TENANT)
     )
     @call_log(**{'id': 3}, date=dt.utcnow() - td(days=2), tenant_uuid=str(OTHER_TENANT))
-    @recording(call_log_id=1, path='/tmp/1')
-    @recording(call_log_id=2, path='/tmp/2')
-    @recording(call_log_id=3, path='/tmp/3')
+    @recording(call_log_id=1, path='/tmp/1', start_time=_days_ago(2))
+    @recording(call_log_id=2, path='/tmp/2', start_time=_days_ago(4))
+    @recording(call_log_id=3, path='/tmp/3', start_time=_days_ago(2))
     @retention(tenant_uuid=str(MASTER_TENANT), recording_days=3)
     @file_('/tmp/1', service_name='purge-db')
     @file_('/tmp/2', service_name='purge-db')
@@ -354,7 +379,7 @@ class TestRecordingPurger(_BasePurger):
     @call_log(
         **{'id': 1}, date=dt.utcnow() - td(days=1), tenant_uuid=str(MASTER_TENANT)
     )
-    @recording(call_log_id=1, path='/tmp/1')
+    @recording(call_log_id=1, path='/tmp/1', start_time=_days_ago(1))
     @retention(tenant_uuid=str(MASTER_TENANT), recording_days=0)
     @file_('/tmp/1', service_name='purge-db')
     def test_purger_when_retention_is_zero(self, *_):
@@ -375,7 +400,7 @@ class TestRecordingPurger(_BasePurger):
     @call_log(
         **{'id': 1}, date=dt.utcnow() - td(days=1), tenant_uuid=str(MASTER_TENANT)
     )
-    @recording(call_log_id=1, path='/tmp/1')
+    @recording(call_log_id=1, path='/tmp/1', start_time=_days_ago(1))
     @file_('/tmp/1', service_name='purge-db')
     def test_purger_when_default_days_is_customizedd(self, *_):
         config = self.dao.config.find_or_create()
@@ -387,6 +412,88 @@ class TestRecordingPurger(_BasePurger):
 
         self._assert_len_recording_path(1)
         assert_that(self.filesystem.path_exists('/tmp/1'))
+
+    @recording(
+        call_log_id=None,
+        tenant_uuid=MASTER_TENANT,
+        path='/tmp/1',
+        start_time=_days_ago(2556),
+    )
+    @recording(
+        call_log_id=None,
+        tenant_uuid=MASTER_TENANT,
+        path='/tmp/2',
+        start_time=_days_ago(2000),
+    )
+    @retention(tenant_uuid=str(MASTER_TENANT), recording_days=2555)
+    @file_('/tmp/1', service_name='purge-db')
+    @file_('/tmp/2', service_name='purge-db')
+    def test_purger_deletes_unlinked_recording_past_retention(
+        self, older, younger, *_
+    ):
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+
+        assert_that(not self.filesystem.path_exists('/tmp/1'))
+        assert_that(self.session.get(Recording, older['uuid']), none())
+        assert_that(self.filesystem.path_exists('/tmp/2'))
+        assert_that(
+            self.session.get(Recording, younger['uuid']),
+            has_properties(path='/tmp/2', call_log_id=None),
+        )
+
+    @call_log(**{'id': 1}, date=_days_ago(10))
+    @recording(call_log_id=1, path='/tmp/1', start_time=_days_ago(10))
+    @retention(tenant_uuid=str(MASTER_TENANT), recording_days=3)
+    @file_('/tmp/1', service_name='purge-db')
+    def test_purger_keeps_linked_recording_row(self, recording, *_):
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+
+        assert_that(not self.filesystem.path_exists('/tmp/1'))
+        assert_that(
+            self.session.get(Recording, recording['uuid']),
+            has_properties(path=None, call_log_id=1),
+        )
+
+    @recording(
+        call_log_id=None,
+        tenant_uuid=MASTER_TENANT,
+        path='/tmp/1',
+        start_time=_days_ago(4),
+    )
+    @recording(
+        call_log_id=None,
+        tenant_uuid=OTHER_TENANT,
+        path='/tmp/2',
+        start_time=_days_ago(4),
+    )
+    @retention(tenant_uuid=str(MASTER_TENANT), recording_days=3)
+    @file_('/tmp/1', service_name='purge-db')
+    @file_('/tmp/2', service_name='purge-db')
+    def test_purger_applies_retention_to_its_tenant_only(
+        self, master_recording, other_recording, *_
+    ):
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+
+        assert_that(not self.filesystem.path_exists('/tmp/1'))
+        assert_that(self.session.get(Recording, master_recording['uuid']), none())
+        assert_that(self.filesystem.path_exists('/tmp/2'))
+        assert_that(
+            self.session.get(Recording, other_recording['uuid']),
+            has_properties(path='/tmp/2', tenant_uuid=OTHER_TENANT),
+        )
+
+    @call_log(**{'id': 1}, date=_days_ago(10))
+    @recording(call_log_id=1, path='/tmp/1', start_time=_days_ago(2))
+    @retention(tenant_uuid=str(MASTER_TENANT), recording_days=3)
+    @file_('/tmp/1', service_name='purge-db')
+    def test_purger_cuts_off_on_recording_start_time(self, recording, *_):
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+
+        assert_that(self.filesystem.path_exists('/tmp/1'))
+        assert_that(
+            self.session.get(Recording, recording['uuid']),
+            has_properties(path='/tmp/1', call_log_id=1),
+        )
 
     def _assert_len_recording_path(self, number):
         result = self.session.query(Recording).filter(Recording.path.isnot(None)).all()

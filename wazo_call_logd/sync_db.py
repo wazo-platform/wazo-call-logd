@@ -1,4 +1,4 @@
-# Copyright 2023 The Wazo Authors  (see the AUTHORS file)
+# Copyright 2023-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import argparse
@@ -82,7 +82,7 @@ def main():
 def remove_tenant(tenant_uuid, session):
     logger.debug('Removing tenant and its related data: %s', tenant_uuid)
     for purger in [CallLogsPurger(), ExportsPurger(), RecordingsPurger()]:
-        purger.purge(0, session, tenant_uuid)
+        purger.purge_tenant(session, tenant_uuid, days=0)
 
     session.query(Tenant).filter(Tenant.uuid == tenant_uuid).delete()
 
