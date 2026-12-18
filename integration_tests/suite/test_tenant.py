@@ -263,6 +263,17 @@ class TestTenantRemovalDeletesAllRecordings(IntegrationTest):
                 ),
             )
         )
+        self.other_recording = self.resources.enter_context(
+            recording_fixture(
+                self.database,
+                dict(
+                    call_log_id=None,
+                    tenant_uuid=OTHER_TENANT,
+                    path=None,
+                    start_time=one_day_ago,
+                ),
+            )
+        )
         self.resources.enter_context(file_fixture(self.filesystem, '/tmp/linked.wav'))
         self.resources.enter_context(file_fixture(self.filesystem, '/tmp/unlinked.wav'))
 
@@ -299,6 +310,10 @@ class TestTenantRemovalDeletesAllRecordings(IntegrationTest):
                 not_(has_item(has_properties(tenant_uuid=USERS_TENANT))),
             )
             assert_that(queries.find_tenant(USERS_TENANT), none())
+            assert_that(
+                queries.find_all_recordings(),
+                has_item(has_properties(uuid=self.other_recording['uuid'])),
+            )
 
     def test_without_retention_of_its_own(self):
         self._remove_users_tenant()
