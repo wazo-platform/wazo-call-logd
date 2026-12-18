@@ -126,6 +126,10 @@ class TestRecordingTenantMigration(DBIntegrationTest):
         )
         assert_that(self._nullable('tenant_uuid'), equal_to('YES'))
         assert_that(self._nullable('call_log_id'), equal_to('YES'))
+        assert_that(
+            self._foreign_keys(),
+            has_entries(tenant_uuid=('call_logd_tenant', 'c')),
+        )
         recording_of_previous_code = self._insert_recording(master_call_log_id)
         self._execute(
             'UPDATE call_logd_recording SET tenant_uuid = :tenant_uuid '

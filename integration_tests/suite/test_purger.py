@@ -561,3 +561,21 @@ class TestPurgersTogether(_BasePurger):
         self._purge(DEFAULT_DAYS_TO_KEEP)
 
         self._assert_outlived_its_call_log(recording)
+
+    @call_log(**{'id': 1}, date=dt.utcnow() - td(days=400))
+    @recording(
+        call_log_id=1,
+        path='/tmp/1',
+        start_time=dt.utcnow() - td(days=3000),
+        end_time=dt.utcnow() - td(days=3000),
+    )
+    @retention(tenant_uuid=str(MASTER_TENANT), recording_days=2555)
+    @file_('/tmp/1', service_name='purge-db')
+    def test_recording_past_both_retentions_goes_in_one_run(self, recording, *_):
+        self._enable('call-logs', 'recordings')
+
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+
+        assert_that(self.session.query(CallLog).all(), has_length(0))
+        assert_that(self.session.get(Recording, recording['uuid']), none())
+        assert_that(not self.filesystem.path_exists('/tmp/1'))

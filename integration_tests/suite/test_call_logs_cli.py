@@ -14,6 +14,7 @@ from hamcrest import (
     empty,
     equal_to,
     has_properties,
+    is_not,
     not_none,
 )
 from xivo_dao.alchemy.cel import CEL
@@ -21,7 +22,7 @@ from xivo_dao.alchemy.cel import CEL
 from wazo_call_logd.database.models import CallLog, Recording
 
 from .helpers.base import RawCelIntegrationTest, cdr, raw_cels
-from .helpers.constants import MASTER_TENANT, NOW
+from .helpers.constants import NOW, OTHER_TENANT
 from .helpers.database import call_log, cel, recording
 from .helpers.wait_strategy import CallLogdEverythingUpWaitStrategy
 
@@ -361,7 +362,7 @@ LINKEDID_END | 2013-01-01 08:00:11 | Bob Marley    |    1002 | s     | user    |
     @recording(
         uuid=RECORDED_CALL_RECORDING_UUID,
         call_log_id=None,
-        tenant_uuid=MASTER_TENANT,
+        tenant_uuid=OTHER_TENANT,
         path='/var/lib/wazo/sounds/tenants/moved/monitor/recording.wav',
         start_time=dt(2021, 1, 1, 0, 0, 1, tzinfo=timezone.utc),
         end_time=dt(2021, 1, 1, 0, 0, 2, tzinfo=timezone.utc),
@@ -379,11 +380,12 @@ LINKEDID_END | 2013-01-01 08:00:11 | Bob Marley    |    1002 | s     | user    |
         call_log = self.session.query(CallLog).one()
         recording = self.session.get(Recording, RECORDED_CALL_RECORDING_UUID)
         assert_that(recording.call_log_id, not_none())
+        assert_that(str(call_log.tenant_uuid), is_not(equal_to(str(OTHER_TENANT))))
         assert_that(
             recording,
             has_properties(
                 call_log_id=call_log.id,
-                tenant_uuid=MASTER_TENANT,
+                tenant_uuid=OTHER_TENANT,
                 path='/var/lib/wazo/sounds/tenants/moved/monitor/recording.wav',
                 start_time=dt(2021, 1, 1, 0, 0, 1, tzinfo=timezone.utc),
                 end_time=dt(2021, 1, 1, 0, 0, 2, tzinfo=timezone.utc),
