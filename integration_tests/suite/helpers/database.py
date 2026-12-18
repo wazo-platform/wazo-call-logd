@@ -614,6 +614,9 @@ class DatabaseQueries:
 
     def insert_recording(self, **kwargs):
         with transaction(self.Session()) as session:
+            if 'tenant_uuid' not in kwargs:
+                call_log = session.get(CallLog, kwargs.get('call_log_id'))
+                kwargs['tenant_uuid'] = call_log.tenant_uuid if call_log else MASTER_TENANT
             recording = Recording(**kwargs)
             session.add(recording)
             session.flush()

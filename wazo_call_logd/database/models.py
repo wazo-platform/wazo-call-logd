@@ -355,6 +355,15 @@ class Recording(Base):
             name='call_logd_recording_call_log_id_fkey',
             ondelete='CASCADE',
         ),
+        nullable=True,
+    )
+    tenant_uuid = Column(
+        UUIDType,
+        ForeignKey(
+            'call_logd_tenant.uuid',
+            name='call_logd_recording_tenant_uuid_fkey',
+            ondelete='CASCADE',
+        ),
         nullable=False,
     )
     conversation_id = association_proxy('call_log', 'conversation_id')
