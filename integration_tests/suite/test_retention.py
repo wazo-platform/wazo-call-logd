@@ -1,13 +1,22 @@
 # Copyright 2021-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-from hamcrest import assert_that, calling, contains_exactly, has_entries, has_properties
+import json
+
+from hamcrest import (
+    assert_that,
+    calling,
+    contains_exactly,
+    equal_to,
+    has_entries,
+    has_properties,
+)
 from wazo_call_logd_client.exceptions import CallLogdError
 from wazo_test_helpers import until
 from wazo_test_helpers.hamcrest.raises import raises
 
 from .helpers.base import IntegrationTest
-from .helpers.constants import MASTER_TENANT, OTHER_TENANT, UNKNOWN_UUID
+from .helpers.constants import MASTER_TENANT, MASTER_TOKEN, OTHER_TENANT, UNKNOWN_UUID
 from .helpers.database import RetentionData, retention
 from .helpers.wait_strategy import CallLogdComponentsWaitStrategy
 
@@ -83,8 +92,28 @@ class TestRetention(IntegrationTest):
         )
 
     @retention()
+    def test_update_recording_days_higher_than_cdr_days(self, _):
+        for body in (
+            {'cdr_days': 1, 'recording_days': 2},
+            {'cdr_days': None, 'recording_days': 2555},
+        ):
+            response = self._make_http_request(
+                'put',
+                'retention',
+                json.dumps(body),
+                headers={
+                    'X-Auth-Token': MASTER_TOKEN,
+                    'Content-Type': 'application/json',
+                },
+            )
+            assert_that(response.status_code, equal_to(204))
+
+            result = self.call_logd.retention.get(tenant_uuid=str(MASTER_TENANT))
+            assert_that(result, has_entries(**body))
+
+    @retention()
     def test_update_errors(self, retention: RetentionData):
-        args = {'cdr_days': 1, 'recording_days': 2}
+        args = {'recording_days': -1}
         assert_that(
             calling(self.call_logd.retention.update).with_args(
                 **args, tenant_uuid=str(retention['tenant_uuid'])
