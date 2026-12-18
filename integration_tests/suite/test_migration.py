@@ -26,7 +26,9 @@ class TestRecordingTenantMigration(DBIntegrationTest):
 
     def _alembic(self, *args):
         command = ['sh', '-c', ALEMBIC.format(' '.join(args))]
-        rc = self.docker_exec(command, service_name='postgres', return_attr='returncode')
+        rc = self.docker_exec(
+            command, service_name='postgres', return_attr='returncode'
+        )
         assert_that(rc, equal_to(0), f'alembic {" ".join(args)}')
 
     def _execute(self, statement, **params):
@@ -129,9 +131,7 @@ class TestRecordingTenantMigration(DBIntegrationTest):
         self._alembic('upgrade', 'head')
 
         tenants = self._tenants_by_recording()
-        assert_that(
-            tenants[recording_of_previous_code], equal_to(str(MASTER_TENANT))
-        )
+        assert_that(tenants[recording_of_previous_code], equal_to(str(MASTER_TENANT)))
         assert_that(
             list(tenants),
             contains_inanyorder(

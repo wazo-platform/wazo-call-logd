@@ -4,14 +4,7 @@
 from datetime import datetime as dt
 from datetime import timedelta as td
 
-from hamcrest import (
-    assert_that,
-    equal_to,
-    has_length,
-    has_properties,
-    none,
-    not_none,
-)
+from hamcrest import assert_that, equal_to, has_length, has_properties, none, not_none
 
 from wazo_call_logd.database.models import CallLog, Export, Recording
 
@@ -428,9 +421,7 @@ class TestRecordingPurger(_BasePurger):
     @retention(tenant_uuid=str(MASTER_TENANT), recording_days=2555)
     @file_('/tmp/1', service_name='purge-db')
     @file_('/tmp/2', service_name='purge-db')
-    def test_purger_deletes_unlinked_recording_past_retention(
-        self, older, younger, *_
-    ):
+    def test_purger_deletes_unlinked_recording_past_retention(self, older, younger, *_):
         self._purge(DEFAULT_DAYS_TO_KEEP)
 
         assert_that(not self.filesystem.path_exists('/tmp/1'))

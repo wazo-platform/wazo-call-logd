@@ -617,7 +617,9 @@ class DatabaseQueries:
             if 'tenant_uuid' not in kwargs:
                 call_log_id = kwargs.get('call_log_id')
                 call_log = session.get(CallLog, call_log_id) if call_log_id else None
-                kwargs['tenant_uuid'] = call_log.tenant_uuid if call_log else MASTER_TENANT
+                kwargs['tenant_uuid'] = (
+                    call_log.tenant_uuid if call_log else MASTER_TENANT
+                )
             recording = Recording(**kwargs)
             session.add(recording)
             session.flush()

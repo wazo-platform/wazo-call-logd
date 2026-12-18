@@ -247,9 +247,7 @@ class TestTenantRemovalDeletesAllRecordings(IntegrationTest):
                 dict(
                     id=1,
                     date=one_day_ago,
-                    recordings=[
-                        {'path': '/tmp/linked.wav', 'start_time': one_day_ago}
-                    ],
+                    recordings=[{'path': '/tmp/linked.wav', 'start_time': one_day_ago}],
                     tenant_uuid=USERS_TENANT,
                 ),
             )
@@ -266,9 +264,7 @@ class TestTenantRemovalDeletesAllRecordings(IntegrationTest):
             )
         )
         self.resources.enter_context(file_fixture(self.filesystem, '/tmp/linked.wav'))
-        self.resources.enter_context(
-            file_fixture(self.filesystem, '/tmp/unlinked.wav')
-        )
+        self.resources.enter_context(file_fixture(self.filesystem, '/tmp/unlinked.wav'))
 
     def tearDown(self):
         self.resources.close()
