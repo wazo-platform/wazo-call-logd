@@ -4,7 +4,7 @@
 from datetime import datetime as dt
 from datetime import timedelta as td
 
-from hamcrest import assert_that, equal_to, has_length
+from hamcrest import assert_that, equal_to, has_length, none, not_none
 
 from wazo_call_logd.database.models import CallLog, Export, Recording
 
@@ -12,6 +12,8 @@ from .helpers.base import DBIntegrationTest
 from .helpers.constants import MASTER_TENANT, OTHER_TENANT
 from .helpers.database import call_log, export, recording, retention
 from .helpers.filesystem import FileSystemClient, file_
+
+DEFAULT_DAYS_TO_KEEP = 365
 
 
 class _BasePurger(DBIntegrationTest):
@@ -389,3 +391,75 @@ class TestRecordingPurger(_BasePurger):
     def _assert_len_recording_path(self, number):
         result = self.session.query(Recording).filter(Recording.path.isnot(None)).all()
         assert_that(result, has_length(number))
+
+
+class TestPurgersTogether(_BasePurger):
+    def _enable(self, *plugins):
+        enabled = ', '.join(f'{plugin}: true' for plugin in plugins)
+        self.filesystem.create_file(
+            self.config_file,
+            content=f'enabled_plugins: {{purgers: {{{enabled}}}}}',
+        )
+
+    def _assert_outlived_its_call_log(self, recording):
+        assert_that(self.session.query(CallLog).all(), has_length(0))
+        assert_that(self.filesystem.path_exists('/tmp/1'))
+        row = self.session.get(Recording, recording['uuid'])
+        assert_that(row, not_none())
+        assert_that(row.call_log_id, none())
+        assert_that(row.tenant_uuid, equal_to(MASTER_TENANT))
+        assert_that(row.path, equal_to('/tmp/1'))
+
+    @call_log(**{'id': 1}, date=dt.utcnow() - td(days=400))
+    @recording(
+        call_log_id=1,
+        path='/tmp/1',
+        start_time=dt.utcnow() - td(days=400),
+        end_time=dt.utcnow() - td(days=400),
+    )
+    @retention(tenant_uuid=str(MASTER_TENANT), recording_days=2555)
+    @file_('/tmp/1', service_name='purge-db')
+    def test_recording_kept_longer_outlives_its_call_log(self, recording, *_):
+        self._enable('call-logs', 'recordings')
+
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+
+        self._assert_outlived_its_call_log(recording)
+
+    @call_log(**{'id': 1}, date=dt.utcnow() - td(days=400))
+    @recording(
+        call_log_id=1,
+        path='/tmp/1',
+        start_time=dt.utcnow() - td(days=400),
+        end_time=dt.utcnow() - td(days=400),
+    )
+    @retention(tenant_uuid=str(MASTER_TENANT), recording_days=2555)
+    @file_('/tmp/1', service_name='purge-db')
+    def test_recording_kept_longer_outlives_its_call_log_recordings_first(
+        self, recording, *_
+    ):
+        self._enable('recordings')
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+        self._enable('call-logs')
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+
+        self._assert_outlived_its_call_log(recording)
+
+    @call_log(**{'id': 1}, date=dt.utcnow() - td(days=400))
+    @recording(
+        call_log_id=1,
+        path='/tmp/1',
+        start_time=dt.utcnow() - td(days=400),
+        end_time=dt.utcnow() - td(days=400),
+    )
+    @retention(tenant_uuid=str(MASTER_TENANT), recording_days=2555)
+    @file_('/tmp/1', service_name='purge-db')
+    def test_recording_kept_longer_outlives_its_call_log_call_logs_first(
+        self, recording, *_
+    ):
+        self._enable('call-logs')
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+        self._enable('recordings')
+        self._purge(DEFAULT_DAYS_TO_KEEP)
+
+        self._assert_outlived_its_call_log(recording)
