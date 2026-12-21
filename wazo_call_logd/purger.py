@@ -52,6 +52,12 @@ def _extract_days_to_keep(tenant_days, default_days, purge_db_days, default):
     return default_days
 
 
+def _configured_cdr_days(config, retention):
+    if retention and retention.cdr_days is not None:
+        return retention.cdr_days
+    return config.retention_cdr_days
+
+
 def _get_tenants_uuids(session, tenant_uuid):
     if tenant_uuid:
         return [tenant_uuid]
@@ -164,6 +170,9 @@ class RecordingsPurger:
                 days_to_keep,
                 DEFAULT_CALL_LOGD_RECORDING_DAYS,
             )
+            if tenant_days is None:
+                # NOTE: only a tenant's own recording retention outlives its call logs
+                days = min(days, _configured_cdr_days(config, retention))
             if days != days_to_keep:
                 logger.debug(
                     'Tenant %s: overriding recording retention to %s days',
