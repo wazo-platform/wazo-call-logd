@@ -1,5 +1,9 @@
 # Changelog
 
+## 27.01
+
+* `PUT /1.0/retention` accepts a `recording_days` higher than `cdr_days`.
+
 ## 26.12
 
 * New endpoint `GET /1.0/metrics`: Prometheus metrics, without authentication.

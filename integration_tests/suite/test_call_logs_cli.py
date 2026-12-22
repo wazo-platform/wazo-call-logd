@@ -3,6 +3,8 @@
 
 from datetime import datetime as dt
 from datetime import timedelta as td
+from datetime import timezone
+from uuid import UUID
 
 from hamcrest import (
     assert_that,
@@ -10,14 +12,17 @@ from hamcrest import (
     contains_inanyorder,
     contains_string,
     empty,
+    equal_to,
     has_properties,
+    is_not,
+    not_none,
 )
 from xivo_dao.alchemy.cel import CEL
 
 from wazo_call_logd.database.models import CallLog, Recording
 
 from .helpers.base import RawCelIntegrationTest, cdr, raw_cels
-from .helpers.constants import NOW
+from .helpers.constants import NOW, OTHER_TENANT
 from .helpers.database import call_log, cel, recording
 from .helpers.wait_strategy import CallLogdEverythingUpWaitStrategy
 
@@ -54,6 +59,28 @@ CALLS_ON_THREE_DAYS = '\n'.join(
         _complete_call_cels('2013-01-03', 3),
     ]
 )
+
+RECORDED_CALL_RECORDING_UUID = UUID('aaf26cdf-7e59-4630-b703-9c0bfb7c158c')
+RECORDED_CALL_CELS = '''\
+eventtype        | eventtime              | channame            | uniqueid      | linkedid     | extra
+-----------------+------------------------+---------------------+---------------+--------------+---------------------------------------------------------------
+CHAN_START       | 2021-01-01 00:00:00.01 | SIP/aaaaaa-00000001 | 1000000000.01 | 1000000000.1 |
+APP_START        | 2021-01-01 00:00:00.02 | SIP/aaaaaa-00000001 | 1000000000.01 | 1000000000.1 |
+CHAN_START       | 2021-01-01 00:00:00.03 | SIP/bbbbbb-00000002 | 1000000000.02 | 1000000000.1 |
+MIXMONITOR_START | 2021-01-01 00:00:00.04 | SIP/bbbbbb-00000002 | 1000000000.02 | 1000000000.1 | {"filename":"/var/lib/wazo/sounds/tenants/54eb71f8-1f4b-4ae4-8730-638062fbe521/monitor/aaf26cdf-7e59-4630-b703-9c0bfb7c158c.wav","mixmonitor_id":"0x000000000001"}
+ANSWER           | 2021-01-01 00:00:00.05 | SIP/bbbbbb-00000002 | 1000000000.02 | 1000000000.1 |
+ANSWER           | 2021-01-01 00:00:00.06 | SIP/aaaaaa-00000001 | 1000000000.01 | 1000000000.1 |
+BRIDGE_ENTER     | 2021-01-01 00:00:00.07 | SIP/aaaaaa-00000001 | 1000000000.01 | 1000000000.1 |
+BRIDGE_ENTER     | 2021-01-01 00:00:00.08 | SIP/bbbbbb-00000002 | 1000000000.02 | 1000000000.1 |
+MIXMONITOR_STOP  | 2021-01-01 00:00:00.09 | SIP/bbbbbb-00000002 | 1000000000.02 | 1000000000.1 | {"mixmonitor_id":"0x000000000001"}
+BRIDGE_EXIT      | 2021-01-01 00:00:00.10 | SIP/bbbbbb-00000002 | 1000000000.02 | 1000000000.1 |
+HANGUP           | 2021-01-01 00:00:00.11 | SIP/bbbbbb-00000002 | 1000000000.02 | 1000000000.1 |
+CHAN_END         | 2021-01-01 00:00:00.12 | SIP/bbbbbb-00000002 | 1000000000.02 | 1000000000.1 |
+BRIDGE_EXIT      | 2021-01-01 00:00:00.13 | SIP/aaaaaa-00000001 | 1000000000.01 | 1000000000.1 |
+HANGUP           | 2021-01-01 00:00:00.14 | SIP/aaaaaa-00000001 | 1000000000.01 | 1000000000.1 |
+CHAN_END         | 2021-01-01 00:00:00.15 | SIP/aaaaaa-00000001 | 1000000000.01 | 1000000000.1 |
+LINKEDID_END     | 2021-01-01 00:00:00.16 | SIP/aaaaaa-00000001 | 1000000000.01 | 1000000000.1 |
+'''
 
 
 class TestCallLogGeneration(RawCelIntegrationTest):
@@ -330,6 +357,39 @@ LINKEDID_END | 2013-01-01 08:00:11 | Bob Marley    |    1002 | s     | user    |
         assert_that(
             output.decode('utf-8'),
             contains_string('An other instance of ourself is probably running'),
+        )
+
+    @recording(
+        uuid=RECORDED_CALL_RECORDING_UUID,
+        call_log_id=None,
+        tenant_uuid=OTHER_TENANT,
+        path='/var/lib/wazo/sounds/tenants/moved/monitor/recording.wav',
+        start_time=dt(2021, 1, 1, 0, 0, 1, tzinfo=timezone.utc),
+        end_time=dt(2021, 1, 1, 0, 0, 2, tzinfo=timezone.utc),
+    )
+    @raw_cels(RECORDED_CALL_CELS)
+    def test_generate_again_links_back_unlinked_recording(self, *_):
+        self.addCleanup(self.docker_exec, ['wazo-call-logs', '-D', 'delete', '--all'])
+        self.docker_exec(['wazo-call-logs', '-D', 'delete', '--all'])
+
+        returncode = self.docker_exec(
+            ['wazo-call-logs', '-D', '--cel-count', '20'], return_attr='returncode'
+        )
+
+        assert_that(returncode, equal_to(0))
+        call_log = self.session.query(CallLog).one()
+        recording = self.session.get(Recording, RECORDED_CALL_RECORDING_UUID)
+        assert_that(recording.call_log_id, not_none())
+        assert_that(str(call_log.tenant_uuid), is_not(equal_to(str(OTHER_TENANT))))
+        assert_that(
+            recording,
+            has_properties(
+                call_log_id=call_log.id,
+                tenant_uuid=OTHER_TENANT,
+                path='/var/lib/wazo/sounds/tenants/moved/monitor/recording.wav',
+                start_time=dt(2021, 1, 1, 0, 0, 1, tzinfo=timezone.utc),
+                end_time=dt(2021, 1, 1, 0, 0, 2, tzinfo=timezone.utc),
+            ),
         )
 
     @cel(call_log_id=1)

@@ -1,4 +1,4 @@
-# Copyright 2021-2023 The Wazo Authors  (see the AUTHORS file)
+# Copyright 2021-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import datetime
@@ -29,17 +29,15 @@ def _remove_export_files(exports):
             logger.info('Export file already deleted: "%s"', export.path)
 
 
-def _remove_recording_files(call_logs):
-    for call_log in call_logs:
-        for recording in call_log.recordings:
-            if recording.path:
-                logger.debug('Deleting recording file %s', recording.path)
-                try:
-                    # NOTE(fblackburn): wazo-purge-db must be executed
-                    # on the same filesystem than wazo-call-logd
-                    os.remove(recording.path)
-                except FileNotFoundError:
-                    logger.info('Recording file already deleted: "%s"', recording.path)
+def _remove_recording_files(recordings):
+    for recording in recordings:
+        logger.debug('Deleting recording file %s', recording.path)
+        try:
+            # NOTE(fblackburn): wazo-purge-db must be executed
+            # on the same filesystem than wazo-call-logd
+            os.remove(recording.path)
+        except FileNotFoundError:
+            logger.info('Recording file already deleted: "%s"', recording.path)
 
 
 def _extract_days_to_keep(tenant_days, default_days, purge_db_days, default):
@@ -54,6 +52,15 @@ def _extract_days_to_keep(tenant_days, default_days, purge_db_days, default):
     return default_days
 
 
+def _cdr_days_to_keep(config, retention, purge_db_days):
+    return _extract_days_to_keep(
+        retention.cdr_days if retention else None,
+        config.retention_cdr_days,
+        purge_db_days,
+        DEFAULT_CALL_LOGD_CDR_DAYS,
+    )
+
+
 def _get_tenants_uuids(session, tenant_uuid):
     if tenant_uuid:
         return [tenant_uuid]
@@ -66,42 +73,37 @@ class CallLogsPurger:
         config = session.query(Config).first()
         if not config:
             raise Exception('No default config found')
-        default_days = config.retention_cdr_days
 
         retentions = {r.tenant_uuid: r for r in session.query(Retention).all()}
         tenants_uuid = _get_tenants_uuids(session, tenant_uuid)
         for tenant_uuid in tenants_uuid:
             retention = retentions.get(tenant_uuid)
-            tenant_days = retention.cdr_days if retention else None
-            days = _extract_days_to_keep(
-                tenant_days,
-                default_days,
-                days_to_keep,
-                DEFAULT_CALL_LOGD_CDR_DAYS,
-            )
+            days = _cdr_days_to_keep(config, retention, days_to_keep)
             if days != days_to_keep:
                 logger.debug(
                     'Tenant %s: overriding call log retention to %s days',
                     tenant_uuid,
                     days,
                 )
+            self.purge_tenant(session, tenant_uuid, days)
 
-            max_date = func.now() - datetime.timedelta(days=days)
-            query = (
-                session.query(CallLog)
-                .join(Recording, Recording.call_log_id == CallLog.id)
-                .filter(CallLog.date < max_date)
-                .filter(CallLog.tenant_uuid == tenant_uuid)
-            )
-            call_logs = query.all()
-            _remove_recording_files(call_logs)
-
-            query = (
-                session.query(CallLog)
-                .filter(CallLog.date < max_date)
-                .filter(CallLog.tenant_uuid == tenant_uuid)
-            )
-            query.delete(synchronize_session=False)
+    def purge_tenant(self, session, tenant_uuid, days):
+        max_date = func.now() - datetime.timedelta(days=days)
+        call_logs = (
+            session.query(CallLog)
+            .filter(CallLog.date < max_date)
+            .filter(CallLog.tenant_uuid == tenant_uuid)
+        )
+        # NOTE: a recording with a file outlives its call log; the recordings
+        # purger deletes it at its own retention
+        call_log_ids = call_logs.with_entities(CallLog.id).scalar_subquery()
+        recordings = (
+            session.query(Recording)
+            .filter(Recording.call_log_id.in_(call_log_ids))
+            .filter(Recording.path.isnot(None))
+        )
+        recordings.update({'call_log_id': None}, synchronize_session=False)
+        call_logs.delete(synchronize_session=False)
 
 
 class ExportsPurger:
@@ -130,16 +132,19 @@ class ExportsPurger:
                     days,
                 )
 
-            max_date = func.now() - datetime.timedelta(days=days)
-            query = (
-                session.query(Export)
-                .filter(Export.requested_at < max_date)
-                .filter(Export.tenant_uuid == tenant_uuid)
-            )
-            exports = query.all()
-            _remove_export_files(exports)
+            self.purge_tenant(session, tenant_uuid, days)
 
-            query.delete(synchronize_session=False)
+    def purge_tenant(self, session, tenant_uuid, days):
+        max_date = func.now() - datetime.timedelta(days=days)
+        query = (
+            session.query(Export)
+            .filter(Export.requested_at < max_date)
+            .filter(Export.tenant_uuid == tenant_uuid)
+        )
+        exports = query.all()
+        _remove_export_files(exports)
+
+        query.delete(synchronize_session=False)
 
 
 class RecordingsPurger:
@@ -161,6 +166,9 @@ class RecordingsPurger:
                 days_to_keep,
                 DEFAULT_CALL_LOGD_RECORDING_DAYS,
             )
+            if tenant_days is None:
+                # NOTE: only a tenant's own recording retention outlives its call logs
+                days = min(days, _cdr_days_to_keep(config, retention, days_to_keep))
             if days != days_to_keep:
                 logger.debug(
                     'Tenant %s: overriding recording retention to %s days',
@@ -168,20 +176,23 @@ class RecordingsPurger:
                     days,
                 )
 
-            max_date = func.now() - datetime.timedelta(days=days)
-            query = (
-                session.query(CallLog)
-                .join(Recording, Recording.call_log_id == CallLog.id)
-                .filter(CallLog.date < max_date)
-                .filter(CallLog.tenant_uuid == tenant_uuid)
-            )
-            call_logs = query.all()
-            _remove_recording_files(call_logs)
+            self.purge_tenant(session, tenant_uuid, days)
 
-            subquery = (
-                session.query(CallLog.id)
-                .filter(CallLog.date < max_date)
-                .filter(CallLog.tenant_uuid == tenant_uuid)
-            )
-            query = session.query(Recording).filter(Recording.call_log_id.in_(subquery))
-            query.update({'path': None}, synchronize_session=False)
+    def purge_tenant(self, session, tenant_uuid, days):
+        max_date = func.now() - datetime.timedelta(days=days)
+        query = (
+            session.query(Recording)
+            .filter(Recording.start_time < max_date)
+            .filter(Recording.tenant_uuid == tenant_uuid)
+            .filter(Recording.path.isnot(None))
+        )
+        _remove_recording_files(query.all())
+        query.update({'path': None}, synchronize_session=False)
+
+        query = (
+            session.query(Recording)
+            .filter(Recording.tenant_uuid == tenant_uuid)
+            .filter(Recording.call_log_id.is_(None))
+            .filter(Recording.path.is_(None))
+        )
+        query.delete(synchronize_session=False)

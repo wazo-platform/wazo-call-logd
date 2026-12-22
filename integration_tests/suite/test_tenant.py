@@ -1,4 +1,4 @@
-# Copyright 2023 The Wazo Authors  (see the AUTHORS file)
+# Copyright 2023-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import logging
@@ -13,6 +13,7 @@ from hamcrest import (
     has_entries,
     has_item,
     has_properties,
+    none,
     not_,
 )
 from wazo_test_helpers import until
@@ -23,6 +24,7 @@ from .helpers.database import (
     DbHelper,
     call_log_fixture,
     export_fixture,
+    recording_fixture,
     retention_fixture,
 )
 from .helpers.filesystem import file_fixture
@@ -230,3 +232,117 @@ class TestTenantDelete(IntegrationTest):
 
         self._assert_users_tenant_resources_deleted()
         self._assert_only_other_tenant_resources_remain()
+
+
+class TestTenantRemovalDeletesAllRecordings(IntegrationTest):
+    wait_strategy = CallLogdComponentsWaitStrategy(["bus_consumer", "service_token"])
+
+    def setUp(self):
+        super().setUp()
+        self.resources = ExitStack()
+        one_day_ago = dt.utcnow() - td(days=1)
+        self.resources.enter_context(
+            call_log_fixture(
+                self.database,
+                dict(
+                    id=1,
+                    date=one_day_ago,
+                    recordings=[{'path': '/tmp/linked.wav', 'start_time': one_day_ago}],
+                    tenant_uuid=USERS_TENANT,
+                ),
+            )
+        )
+        self.resources.enter_context(
+            recording_fixture(
+                self.database,
+                dict(
+                    call_log_id=None,
+                    tenant_uuid=USERS_TENANT,
+                    path='/tmp/unlinked.wav',
+                    start_time=one_day_ago,
+                ),
+            )
+        )
+        self.other_recording = self.resources.enter_context(
+            recording_fixture(
+                self.database,
+                dict(
+                    call_log_id=None,
+                    tenant_uuid=OTHER_TENANT,
+                    path=None,
+                    start_time=one_day_ago,
+                ),
+            )
+        )
+        self.resources.enter_context(file_fixture(self.filesystem, '/tmp/linked.wav'))
+        self.resources.enter_context(file_fixture(self.filesystem, '/tmp/unlinked.wav'))
+
+    def tearDown(self):
+        self.resources.close()
+        super().tearDown()
+
+    def _remove_users_tenant(self):
+        self.auth.set_tenants(
+            {
+                'uuid': str(MASTER_TENANT),
+                'name': 'call-logd-tests-master',
+                'parent_uuid': str(MASTER_TENANT),
+            },
+            {
+                'uuid': str(OTHER_TENANT),
+                'name': 'call-logd-tests-other',
+                'parent_uuid': str(MASTER_TENANT),
+            },
+            {
+                'uuid': str(SERVICE_TENANT),
+                'name': 'call-logd-tests-other',
+                'parent_uuid': str(MASTER_TENANT),
+            },
+        )
+        self.docker_exec(['wazo-call-logd-sync-db', '--debug'])
+
+    def _assert_all_recordings_deleted(self):
+        assert_that(not self.filesystem.path_exists('/tmp/linked.wav'))
+        assert_that(not self.filesystem.path_exists('/tmp/unlinked.wav'))
+        with self.database.queries() as queries:
+            assert_that(
+                queries.find_all_recordings(),
+                not_(has_item(has_properties(tenant_uuid=USERS_TENANT))),
+            )
+            assert_that(queries.find_tenant(USERS_TENANT), none())
+            assert_that(
+                queries.find_all_recordings(),
+                has_item(has_properties(uuid=self.other_recording['uuid'])),
+            )
+
+    def test_without_retention_of_its_own(self):
+        self._remove_users_tenant()
+
+        self._assert_all_recordings_deleted()
+
+    def test_with_retention_of_its_own(self):
+        self.resources.enter_context(
+            retention_fixture(
+                self.database,
+                dict(tenant_uuid=USERS_TENANT, cdr_days=2555, recording_days=2555),
+            )
+        )
+
+        self._remove_users_tenant()
+
+        self._assert_all_recordings_deleted()
+
+    def test_with_customized_default_retention(self):
+        config = self.dao.config.find_or_create()
+        config.retention_recording_days = 42
+        self.dao.config.update(config)
+        self.addCleanup(self._reset_default_recording_days)
+
+        self._remove_users_tenant()
+
+        self._assert_all_recordings_deleted()
+
+    def _reset_default_recording_days(self):
+        config = self.dao.config.find_or_create()
+        config.retention_recording_days = 365
+        self.dao.config.update(config)

@@ -1,9 +1,10 @@
-# Copyright 2017-2024 The Wazo Authors  (see the AUTHORS file)
+# Copyright 2017-2026 The Wazo Authors  (see the AUTHORS file)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 from datetime import datetime as dt
 from datetime import timedelta as td
 
+import pytest
 from hamcrest import (
     assert_that,
     contains_exactly,
@@ -14,6 +15,7 @@ from hamcrest import (
     has_properties,
     has_property,
 )
+from sqlalchemy.exc import IntegrityError
 
 from wazo_call_logd.database.models import CallLog, CallLogParticipant, Recording
 from wazo_call_logd.database.queries.call_log import ListParams
@@ -26,6 +28,7 @@ from .helpers.constants import (
     MASTER_TENANT,
     MINUTES,
     NOW,
+    OTHER_TENANT,
     USER_1_UUID,
     USER_2_UUID,
     USER_3_UUID,
@@ -219,7 +222,7 @@ class TestCallLog(DBIntegrationTest):
 
         call_log_1 = CallLog(
             date=NOW,
-            tenant_uuid=str(MASTER_TENANT),
+            tenant_uuid=str(OTHER_TENANT),
             participants=[
                 CallLogParticipant(role='source', user_uuid=str(USER_1_UUID))
             ],
@@ -239,12 +242,43 @@ class TestCallLog(DBIntegrationTest):
         assert_that(result, has_length(1))
 
         result = self.session.query(Recording).all()
-        assert_that(result, has_length(2))
+        assert_that(
+            result,
+            contains_exactly(
+                has_properties(tenant_uuid=OTHER_TENANT),
+                has_properties(tenant_uuid=OTHER_TENANT),
+            ),
+        )
 
         with transaction(self.session):
             self.session.query(CallLog).delete()
             self.session.query(CallLogParticipant).delete()
             self.session.query(Recording).delete()
+
+    @call_log(**cdr(id_=1))
+    @recording(call_log_id=1)
+    def test_create_from_list_keeps_linked_recording(self, stored):
+        call_log = CallLog(
+            id=2,
+            date=NOW,
+            tenant_uuid=str(OTHER_TENANT),
+            recordings=[
+                Recording(
+                    uuid=stored['uuid'],
+                    start_time=stored['start_time'],
+                    end_time=stored['end_time'],
+                ),
+            ],
+        )
+
+        with pytest.raises(IntegrityError):
+            self.dao.call_log.create_from_list([call_log])
+
+        result = self.session.query(Recording).all()
+        assert_that(
+            result,
+            contains_exactly(has_properties(uuid=stored['uuid'], call_log_id=1)),
+        )
 
     @call_log(**cdr(id_=1))
     @call_log(**cdr(id_=2))
