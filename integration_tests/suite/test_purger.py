@@ -397,6 +397,7 @@ class TestRecordingPurger(_BasePurger):
     @file_('/tmp/1', service_name='purge-db')
     def test_purger_when_default_days_is_customizedd(self, *_):
         config = self.dao.config.find_or_create()
+        config.retention_cdr_days = 42
         config.retention_recording_days = 42
         self.dao.config.update(config)
         days_to_keep = 0
@@ -620,3 +621,36 @@ class TestPurgersTogether(_BasePurger):
 
         assert_that(not self.filesystem.path_exists('/tmp/1'))
         assert_that(self.session.get(Recording, recording['uuid']).path, none())
+
+    @call_log(**{'id': 1}, date=_days_ago(500))
+    @recording(call_log_id=1, path='/tmp/1', start_time=_days_ago(500))
+    @file_('/tmp/1', service_name='purge-db')
+    def test_recording_without_own_retention_follows_longer_days_to_keep(
+        self, recording, *_
+    ):
+        self._enable('call-logs', 'recordings')
+
+        self._purge(730)
+
+        assert_that(self.filesystem.path_exists('/tmp/1'))
+        assert_that(
+            self.session.get(Recording, recording['uuid']),
+            has_properties(path='/tmp/1', call_log_id=1),
+        )
+
+    @call_log(**{'id': 1}, date=_days_ago(40))
+    @recording(call_log_id=1, path='/tmp/1', start_time=_days_ago(40))
+    @file_('/tmp/1', service_name='purge-db')
+    def test_recording_without_own_retention_follows_shorter_days_to_keep(
+        self, recording, *_
+    ):
+        config = self.dao.config.find_or_create()
+        config.retention_recording_days = 180
+        self.dao.config.update(config)
+        self._enable('call-logs', 'recordings')
+
+        self._purge(30)
+
+        assert_that(self.session.query(CallLog).all(), has_length(0))
+        assert_that(self.session.get(Recording, recording['uuid']), none())
+        assert_that(not self.filesystem.path_exists('/tmp/1'))
