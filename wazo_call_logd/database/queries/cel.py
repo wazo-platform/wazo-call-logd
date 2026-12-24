@@ -9,6 +9,8 @@ from xivo_dao.alchemy.cel import CEL
 
 from .base import BaseDAO
 
+RECORDING_BEEP_CHANNELS = 'Local/s@wazo-play-beep-%'
+
 
 def eject(session, objects):
     for obj in objects:
@@ -60,6 +62,7 @@ class CELDAO(BaseDAO):
             session.query(CEL.uniqueid)
             .filter(CEL.call_log_id.is_(None))
             .filter(CEL.channame != 'Message/ast_msg_queue')  # ignore SIP chat
+            .filter(CEL.channame.notlike(RECORDING_BEEP_CHANNELS))
         )
 
     def find_last_unprocessed(self, limit=None, older=None):
@@ -96,6 +99,7 @@ class CELDAO(BaseDAO):
                 session.query(CEL.uniqueid)
                 .distinct(CEL.uniqueid)
                 .filter(CEL.linkedid == linked_id)
+                .filter(CEL.channame.notlike(RECORDING_BEEP_CHANNELS))
             )
             correlated_cels = list(
                 self._correlated_cels_by_uniqueid(session, linked_cels)
